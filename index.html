@@ -1,0 +1,802 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jumping Ball Runner</title>
+    <style>
+      :root {
+        --sky-top: #7cd3ff;
+        --sky-bottom: #ffe3ff;
+        --sun: #ffd76b;
+        --ground: #49c16f;
+        --ground-dark: #36a45a;
+        --ui-bg: rgba(255,255,255,0.85);
+        --ui-text: #14324b;
+        --accent: #ff4fb6;
+        --accent-2: #7a5cff;
+      }
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
+        overflow: hidden;
+        -webkit-tap-highlight-color: transparent;
+        font-family: "Comic Sans MS", "Baloo 2", system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Arial, sans-serif;
+        color: var(--ui-text);
+      }
+      #game {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+      }
+      #hud {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 10px 12px;
+        gap: 8px;
+        pointer-events: none;
+      }
+      .pill {
+        background: var(--ui-bg);
+        padding: 8px 12px;
+        border-radius: 999px;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+        -webkit-backdrop-filter: blur(4px);
+        backdrop-filter: blur(4px);
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      #title {
+        font-size: clamp(16px, 2.5vw, 24px);
+        background: linear-gradient(90deg, var(--accent), var(--accent-2));
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        text-shadow: 0 2px 0 rgba(255,255,255,0.5);
+        font-weight: 900;
+        letter-spacing: 0.5px;
+        pointer-events: none;
+      }
+      #canvas {
+        width: 100vw;
+        height: 100vh;
+        display: block;
+        touch-action: manipulation;
+      }
+      #overlay {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+      }
+      #centerUI {
+        display: grid;
+        gap: 16px;
+        place-items: center;
+      }
+      #message {
+        pointer-events: none;
+        text-align: center;
+        font-weight: 800;
+        font-size: clamp(18px, 3.5vw, 28px);
+        color: #14324b;
+        text-shadow: 0 3px 0 rgba(255,255,255,0.7);
+      }
+      #retryBtn {
+        pointer-events: auto;
+        border: 0;
+        outline: 0;
+        cursor: pointer;
+        padding: 12px 20px;
+        border-radius: 14px;
+        font-weight: 900;
+        letter-spacing: 0.5px;
+        color: white;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        box-shadow: 0 10px 24px rgba(122, 92, 255, 0.35);
+        transform: translateY(0);
+        transition: transform 0.06s ease;
+      }
+      #retryBtn { display: none; }
+      #retryBtn.show { display: inline-block; }
+      #retryBtn:active { transform: translateY(1px); }
+
+      #muteBtn {
+        pointer-events: auto;
+        border: 0;
+        outline: 0;
+        cursor: pointer;
+        padding: 8px 12px;
+        border-radius: 999px;
+        font-weight: 800;
+        color: #14324b;
+        background: var(--ui-bg);
+        box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+      }
+
+      /* Small tip bubble bottom center */
+      #tip {
+        position: absolute;
+        left: 50%;
+        bottom: 10px;
+        transform: translateX(-50%);
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: var(--ui-bg);
+        box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+        font-weight: 700;
+        pointer-events: none;
+        display: none; /* hidden: replaced by on-canvas speech bubble */
+      }
+    </style>
+  </head>
+  <body>
+    <div id="game">
+      <div id="hud">
+        <div class="pill" id="scorePill">Score: <span id="score">0</span></div>
+        <div id="title">Jumping Ball Runner</div>
+        <div class="pill">Best: <span id="best">0</span> <button id="muteBtn" aria-label="Toggle sound">🔊</button></div>
+      </div>
+      <canvas id="canvas" width="1920" height="1080"></canvas>
+      <div id="overlay">
+        <div id="centerUI">
+          <div id="message">Tap/Click or press Space to jump</div>
+          <button id="retryBtn">Retry</button>
+        </div>
+      </div>
+      <div id="tip">Avoid the goofy obstacles. Survive as long as possible!</div>
+    </div>
+
+    <script>
+      (() => {
+        // Canvas setup with DPR scaling
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const bestEl = document.getElementById('best');
+        const retryBtn = document.getElementById('retryBtn');
+        const messageEl = document.getElementById('message');
+        const muteBtn = document.getElementById('muteBtn');
+
+        const DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+
+        function resize() {
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          canvas.style.width = w + 'px';
+          canvas.style.height = h + 'px';
+          canvas.width = Math.floor(w * DPR);
+          canvas.height = Math.floor(h * DPR);
+          ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Simple storage for high score
+        const STORAGE_KEY = 'jbr-highscore-v1';
+        function getBest() {
+          const v = localStorage.getItem(STORAGE_KEY);
+          return v ? Number(v) : 0;
+        }
+        function setBest(v) { localStorage.setItem(STORAGE_KEY, String(v)); }
+        bestEl.textContent = getBest();
+
+        // Audio (funny synthesized sounds)
+        const SFX = (() => {
+          let audioCtx = null;
+          let muted = false;
+          const resume = () => {
+            if (muted) return;
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+          };
+          const setMuted = (m) => { muted = m; };
+          const now = () => audioCtx ? audioCtx.currentTime : 0;
+          function playTone({ type='sine', startFreq=440, endFreq=440, duration=0.2, gain=0.15, vibrato=0, vibratoRate=8 }) {
+            if (muted) return;
+            resume();
+            if (!audioCtx) return;
+            const t0 = now();
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            g.gain.value = gain;
+            osc.type = type;
+            const freq = audioCtx.createGain();
+            freq.gain.value = 0;
+            const base = audioCtx.createConstantSource();
+            base.offset.value = startFreq;
+            base.connect(freq);
+            freq.connect(osc.frequency);
+            if (startFreq !== endFreq) {
+              base.offset.linearRampToValueAtTime(endFreq, t0 + duration);
+            }
+            if (vibrato > 0) {
+              const vib = audioCtx.createOscillator();
+              const vibGain = audioCtx.createGain();
+              vib.frequency.value = vibratoRate;
+              vibGain.gain.value = vibrato;
+              vib.connect(vibGain).connect(osc.frequency);
+              vib.start();
+              osc.onended = () => vib.stop();
+            }
+            osc.connect(g).connect(audioCtx.destination);
+            base.start();
+            osc.start();
+            g.gain.setValueAtTime(gain, t0);
+            g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+            osc.stop(t0 + duration);
+            base.stop(t0 + duration);
+          }
+          const boing = () => playTone({ type: 'sine', startFreq: 200, endFreq: 700, duration: 0.22, gain: 0.12, vibrato: 6, vibratoRate: 12 });
+          const wahWah = () => playTone({ type: 'triangle', startFreq: 620, endFreq: 140, duration: 0.5, gain: 0.18, vibrato: 2, vibratoRate: 9 });
+          const pop = () => playTone({ type: 'square', startFreq: 520, endFreq: 440, duration: 0.1, gain: 0.08 });
+          const ding = () => playTone({ type: 'sine', startFreq: 880, endFreq: 1320, duration: 0.12, gain: 0.12 });
+          return { resume, setMuted, boing, wahWah, pop, ding };
+        })();
+
+        let muted = false;
+        muteBtn.addEventListener('click', () => {
+          muted = !muted;
+          SFX.setMuted(muted);
+          muteBtn.textContent = muted ? '🔇' : '🔊';
+          SFX.pop();
+        });
+
+        // Input
+        const input = { jumpQueued: false };
+        function queueJump() { input.jumpQueued = true; SFX.resume(); }
+
+        // Double-tap across inputs (Space, ArrowUp, pointer) to double jump height
+        let lastInputTapMs = -Infinity;
+        let lastJumpMs = -Infinity;
+        let doubleBoostUntilMs = 0; // If > now, next grounded jump is boosted
+        let appliedDoubleThisJump = false;
+        const doubleTapWindowMs = 350;
+        const doubleBoostWindowMs = 400;
+
+        function handleActionTap() {
+          const t = performance.now();
+          const isDouble = (t - lastInputTapMs) <= doubleTapWindowMs;
+          lastInputTapMs = t;
+          if (isDouble) {
+            const sinceJump = t - lastJumpMs;
+            if (sinceJump >= 0 && sinceJump <= 350 && !appliedDoubleThisJump) {
+              const targetVy = -world.jumpVelocity * Math.SQRT2; // double height
+              if (player.vy > targetVy) {
+                player.vy = targetVy;
+                appliedDoubleThisJump = true;
+                SFX.boing();
+              }
+            } else {
+              doubleBoostUntilMs = t + doubleBoostWindowMs; // next jump boost
+            }
+          }
+          queueJump();
+        }
+
+        // Pointer input
+        window.addEventListener('pointerdown', (e) => { e.preventDefault(); handleActionTap(); });
+
+        window.addEventListener('keydown', (e) => {
+          if (e.code !== 'Space' && e.code !== 'ArrowUp') return;
+          e.preventDefault();
+          if (e.repeat) return;
+          handleActionTap();
+        });
+
+        // Game world constants
+        const world = {
+          gravity: 2000,        // px/s^2
+          jumpVelocity: 850,    // px/s
+          baseSpeed: 320,       // px/s
+          speedIncrease: 0.015, // per second multiplier
+          spawnBase: 1.1,       // seconds
+          spawnMin: 0.5,
+          groundHeight: 100,
+        };
+
+        // Game state
+        let state = 'ready'; // 'ready' | 'playing' | 'gameover'
+        let score = 0;
+        let best = getBest();
+        let timeSinceStart = 0;
+        let speed = world.baseSpeed;
+        let nextSpawnIn = world.spawnBase;
+        bestEl.textContent = best;
+
+        // Player (cartoon ball with eyes)
+        const player = {
+          x: 140,
+          y: 0,
+          radius: 34,
+          vy: 0,
+          colorA: '#ff7aa5',
+          colorB: '#ffd36b',
+          blinkTimer: 0,
+          blinkInterval: 2 + Math.random() * 3,
+        };
+        function resetPlayer() {
+          player.vy = 0;
+          player.y = canvas.height / DPR - world.groundHeight - player.radius;
+          player.blinkTimer = 0;
+          player.blinkInterval = 2 + Math.random() * 3;
+        }
+
+        // Obstacles
+        const obstacles = [];
+        function spawnObstacle() {
+          // Random goofy shape sizes
+          const h = 30 + Math.random() * 70;
+          const w = 30 + Math.random() * 40;
+          const yBase = canvas.height / DPR - world.groundHeight;
+          const type = Math.random() < 0.15 ? 'rolling' : 'block';
+          const colorChoices = ['#7a5cff', '#4fd1c5', '#ff9f1c', '#ff4fb6', '#2ec4b6'];
+          const color = colorChoices[Math.floor(Math.random() * colorChoices.length)];
+          obstacles.push({ x: canvas.width / DPR + w, y: yBase - h, w, h, type, color, faceTick: 0 });
+        }
+
+        // Parallax layers state
+        const layers = {
+          clouds: [], // {x,y,scale}
+          hillsFarX: 0,
+          hillsNearX: 0,
+          grassX: 0,
+        };
+        function initClouds() {
+          layers.clouds.length = 0;
+          const h = canvas.height / DPR;
+          const w = canvas.width / DPR;
+          for (let i = 0; i < 8; i++) {
+            layers.clouds.push({
+              x: Math.random() * w,
+              y: Math.random() * (h * 0.4),
+              scale: 0.6 + Math.random() * 1.2,
+            });
+          }
+        }
+
+        // Rendering helpers
+        function drawBackground(dt) {
+          const w = canvas.width / DPR;
+          const h = canvas.height / DPR;
+
+          // Sun
+          const sunX = w * 0.85;
+          const sunY = h * 0.18;
+          const sunR = Math.min(w, h) * 0.08;
+          const rad = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR * 1.4);
+          rad.addColorStop(0, 'rgba(255, 215, 107, 0.95)');
+          rad.addColorStop(1, 'rgba(255, 215, 107, 0)');
+          ctx.fillStyle = rad;
+          ctx.beginPath();
+          ctx.arc(sunX, sunY, sunR * 1.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'var(--sun)';
+          ctx.beginPath();
+          ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Clouds parallax
+          const cloudsSpeed = speed * 0.15;
+          for (const c of layers.clouds) {
+            c.x -= cloudsSpeed * dt / c.scale * 0.5;
+            if (c.x < -120) c.x = w + 60 + Math.random() * 200;
+            drawCloud(c.x, c.y, c.scale);
+          }
+
+          // Hills far
+          const groundY = h - world.groundHeight;
+          layers.hillsFarX -= speed * 0.08 * dt;
+          layers.hillsNearX -= speed * 0.18 * dt;
+          layers.grassX -= speed * 0.36 * dt;
+          drawHillsLayer(layers.hillsFarX, groundY, 0.45, '#9ad1ff');
+          drawHillsLayer(layers.hillsNearX, groundY, 0.7, '#78e2a0');
+
+          // Ground
+          ctx.fillStyle = 'var(--ground)';
+          ctx.fillRect(0, groundY, w, world.groundHeight);
+          // Ground stripes
+          const stripeH = 12;
+          ctx.fillStyle = 'var(--ground-dark)';
+          for (let x = (layers.grassX % 40) - 40; x < w; x += 40) {
+            ctx.fillRect(x, groundY + world.groundHeight - stripeH, 20, stripeH);
+          }
+        }
+
+        function drawCloud(x, y, s) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.scale(s, s);
+          ctx.fillStyle = 'rgba(255,255,255,0.95)';
+          blob(0, 0, 40);
+          blob(30, 5, 30);
+          blob(-30, 10, 28);
+          blob(10, -10, 24);
+          ctx.restore();
+        }
+        function blob(x, y, r) {
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        function drawHillsLayer(offsetX, groundY, heightFactor, color) {
+          const w = canvas.width / DPR;
+          ctx.fillStyle = color;
+          const step = 160;
+          const h = 90 * heightFactor;
+          ctx.beginPath();
+          ctx.moveTo(-1000, groundY);
+          for (let x = ((offsetX % step) - step); x < w + step; x += step) {
+            const peak = groundY - h - Math.sin((x + offsetX) * 0.01) * 30 * heightFactor;
+            ctx.quadraticCurveTo(x + step * 0.5, peak, x + step, groundY);
+          }
+          ctx.lineTo(w + 1000, groundY);
+          ctx.lineTo(w + 1000, groundY + 300);
+          ctx.lineTo(-1000, groundY + 300);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        function drawPlayer(dt) {
+          const x = player.x;
+          const y = player.y;
+          const r = player.radius;
+          // Body with two-tone radial
+          const grad = ctx.createRadialGradient(x - r * 0.4, y - r * 0.5, r * 0.2, x, y, r);
+          grad.addColorStop(0, player.colorB);
+          grad.addColorStop(1, player.colorA);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Simple bounce shadow
+          const w = canvas.width / DPR;
+          const groundY = (canvas.height / DPR) - world.groundHeight;
+          const heightFromGround = Math.max(0, groundY - y - r);
+          const shadowScale = 1 - Math.min(0.6, heightFromGround / 300);
+          ctx.fillStyle = 'rgba(0,0,0,0.18)';
+          ctx.beginPath();
+          ctx.ellipse(x, groundY + 6, r * 0.9 * shadowScale, 8 * shadowScale, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Eyes
+          const blink = getBlinkAmount(dt);
+          drawEye(x - r * 0.3, y - r * 0.2, r * 0.26, blink);
+          drawEye(x + r * 0.18, y - r * 0.22, r * 0.20, blink);
+          // Mouth (smile)
+          ctx.strokeStyle = '#3a2c2c';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(x - r * 0.05, y + r * 0.1, r * 0.35, 0.1 * Math.PI, 0.9 * Math.PI);
+          ctx.stroke();
+        }
+        function getBlinkAmount(dt) {
+          player.blinkTimer += dt;
+          if (player.blinkTimer > player.blinkInterval) {
+            // Quick blink and reset interval
+            player.blinkTimer = 0;
+            player.blinkInterval = 2 + Math.random() * 3;
+            return 1;
+          }
+          return 0;
+        }
+        function drawEye(x, y, r, blinkNow) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.fillStyle = '#fff';
+          const blinkScale = blinkNow ? 0.15 : 1;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r, r * blinkScale, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Pupil follows slight horizontal motion
+          const t = performance.now() * 0.002;
+          ctx.fillStyle = '#2b1b1b';
+          ctx.beginPath();
+          ctx.arc(Math.sin(t) * r * 0.25, -r * 0.05, r * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        function drawObstacle(ob) {
+          const { x, y, w, h, color } = ob;
+          // Body
+          ctx.fillStyle = color;
+          roundRect(x, y, w, h, 10, true);
+          // Face
+          ctx.fillStyle = '#fff';
+          ctx.beginPath();
+          ctx.arc(x + w * 0.35, y + h * 0.35, Math.min(8, h * 0.18), 0, Math.PI * 2);
+          ctx.arc(x + w * 0.65, y + h * 0.35, Math.min(8, h * 0.18), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#2b1b1b';
+          ctx.beginPath();
+          ctx.arc(x + w * 0.35, y + h * 0.35, Math.min(4, h * 0.1), 0, Math.PI * 2);
+          ctx.arc(x + w * 0.65, y + h * 0.35, Math.min(4, h * 0.1), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#2b1b1b';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          const smileY = y + h * 0.7 + Math.sin(ob.faceTick * 4) * 1.5;
+          ctx.arc(x + w * 0.5, smileY, Math.min(10, h * 0.18), 0, Math.PI);
+          ctx.stroke();
+        }
+        function roundRect(x, y, w, h, r, fill) {
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.arcTo(x + w, y, x + w, y + h, r);
+          ctx.arcTo(x + w, y + h, x, y + h, r);
+          ctx.arcTo(x, y + h, x, y, r);
+          ctx.arcTo(x, y, x + w, y, r);
+          if (fill) ctx.fill(); else ctx.stroke();
+        }
+
+        function resetGame() {
+          score = 0;
+          timeSinceStart = 0;
+          speed = world.baseSpeed;
+          nextSpawnIn = world.spawnBase;
+          obstacles.length = 0;
+          resetPlayer();
+          initClouds();
+          state = 'ready';
+          messageEl.textContent = 'Tap/Click or press Space to jump';
+          retryBtn.classList.remove('show');
+          scoreEl.textContent = '0';
+          lastInputTapMs = -Infinity;
+          lastJumpMs = -Infinity;
+          doubleBoostUntilMs = 0;
+        }
+
+        function startGame() {
+          if (state === 'playing') return;
+          state = 'playing';
+          messageEl.textContent = '';
+          SFX.pop();
+        }
+        function gameOver() {
+          state = 'gameover';
+          SFX.wahWah();
+          messageEl.textContent = 'Bonk! Watch out for silly blocks!';
+          retryBtn.classList.add('show');
+          if (score > best) {
+            best = score;
+            bestEl.textContent = best;
+            setBest(best);
+            setTimeout(() => SFX.ding(), 150);
+          }
+        }
+
+        retryBtn.addEventListener('click', () => { SFX.resume(); resetGame(); });
+
+        // Main loop
+        let last = performance.now();
+        function loop(now) {
+          const dt = Math.min(0.033, (now - last) / 1000);
+          last = now;
+          update(dt);
+          render(dt);
+          requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+
+        function update(dt) {
+          const w = canvas.width / DPR;
+          const h = canvas.height / DPR;
+          const groundY = h - world.groundHeight;
+
+          if (state === 'ready') {
+            if (input.jumpQueued) {
+              startGame();
+              jump();
+            }
+          }
+
+          if (state === 'playing') {
+            timeSinceStart += dt;
+            speed = world.baseSpeed * (1 + timeSinceStart * world.speedIncrease);
+            // Score ticks with distance
+            score += speed * dt * 0.05;
+            const shownScore = Math.floor(score);
+            if (shownScore !== Number(scoreEl.textContent)) {
+              scoreEl.textContent = String(shownScore);
+              if (shownScore > 0 && shownScore % 100 === 0) SFX.ding();
+            }
+
+            // Spawn timer shortens over time
+            nextSpawnIn -= dt;
+            const minSpawn = Math.max(world.spawnMin, world.spawnBase - timeSinceStart * 0.015);
+            if (nextSpawnIn <= 0) {
+              spawnObstacle();
+              nextSpawnIn = minSpawn + Math.random() * 0.6;
+            }
+
+            // Player physics
+            player.vy += world.gravity * dt;
+            player.y += player.vy * dt;
+            // Ground collision
+            const playerBottom = player.y + player.radius;
+            const groundTop = groundY;
+          if (playerBottom >= groundTop) {
+              player.y = groundTop - player.radius;
+              player.vy = 0;
+            appliedDoubleThisJump = false;
+              // tiny hop animation on landing could be added
+            }
+
+            if (input.jumpQueued) {
+              jump();
+            }
+
+            // Move obstacles and check collisions
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+              const ob = obstacles[i];
+              ob.x -= speed * dt;
+              ob.faceTick += dt;
+              if (ob.x + ob.w < -20) { obstacles.splice(i, 1); continue; }
+              if (circleRectIntersect(player.x, player.y, player.radius * 0.85, ob.x, ob.y, ob.w, ob.h)) {
+                gameOver();
+              }
+            }
+          }
+
+          if (state === 'gameover') {
+            // Let obstacles slide
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+              const ob = obstacles[i];
+              ob.x -= speed * dt * 0.6;
+              if (ob.x + ob.w < -20) obstacles.splice(i, 1);
+            }
+          }
+
+          input.jumpQueued = false;
+        }
+
+        function render(dt) {
+          const w = canvas.width / DPR;
+          const h = canvas.height / DPR;
+          ctx.clearRect(0, 0, w, h);
+          drawBackground(dt);
+
+          // Obstacles behind player for depth
+          for (const ob of obstacles) drawObstacle(ob);
+          drawPlayer(dt);
+
+          // Speech bubble tip above player (only when ready)
+          if (state === 'ready') {
+            drawSpeechBubble(player.x, player.y - player.radius - 24, 'Avoid the goofy obstacles. Survive as long as possible!');
+          }
+
+          if (state === 'ready') {
+            drawCenterText('Ready?', w * 0.5, h * 0.38, '#14324b');
+            drawSubText('Jump over the goofy blocks!', w * 0.5, h * 0.66, '#385a74');
+          }
+          if (state === 'gameover') {
+            drawCenterText('Game Over', w * 0.5, h * 0.38, '#a31621');
+          }
+        }
+
+        function drawCenterText(text, x, y, color) {
+          ctx.font = '900 48px system-ui, -apple-system, Segoe UI, Roboto, Arial';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(255,255,255,0.8)';
+          ctx.fillText(text, x + 2, y + 2);
+          ctx.fillStyle = color;
+          ctx.fillText(text, x, y);
+        }
+        function drawSubText(text, x, y, color) {
+          ctx.font = '800 24px system-ui, -apple-system, Segoe UI, Roboto, Arial';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.fillText(text, x + 2, y + 2);
+          ctx.fillStyle = color;
+          ctx.fillText(text, x, y);
+        }
+
+        function drawSpeechBubble(x, y, text) {
+          ctx.save();
+          // Measure text
+          ctx.font = '800 16px system-ui, -apple-system, Segoe UI, Roboto, Arial';
+          const paddingX = 12;
+          const paddingY = 8;
+          const maxWidth = Math.min((canvas.width / DPR) * 0.6, 520);
+          const metrics = ctx.measureText(text);
+          const textWidth = Math.min(metrics.width, maxWidth);
+          const bubbleWidth = textWidth + paddingX * 2;
+          const lineHeight = 20;
+          // Basic wrapping for long text
+          const lines = [];
+          const words = text.split(' ');
+          let line = '';
+          for (const w of words) {
+            const test = line ? line + ' ' + w : w;
+            if (ctx.measureText(test).width <= maxWidth) {
+              line = test;
+            } else {
+              if (line) lines.push(line);
+              line = w;
+            }
+          }
+          if (line) lines.push(line);
+          const bubbleHeight = lines.length * lineHeight + paddingY * 2;
+
+          // Draw rounded bubble
+          const radius = 10;
+          const bx = Math.max(8, Math.min(x - bubbleWidth / 2, (canvas.width / DPR) - bubbleWidth - 8));
+          const by = Math.max(8, y - bubbleHeight);
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
+          ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+          ctx.lineWidth = 1.5;
+          roundedRectPath(bx, by, bubbleWidth, bubbleHeight, radius);
+          ctx.fill();
+          ctx.stroke();
+
+          // Tail towards player
+          const tailX = x;
+          const tailY = by + bubbleHeight;
+          ctx.beginPath();
+          ctx.moveTo(tailX - 8, tailY);
+          ctx.lineTo(tailX, tailY + 10);
+          ctx.lineTo(tailX + 8, tailY);
+          ctx.closePath();
+          ctx.fill();
+
+          // Text
+          ctx.fillStyle = '#14324b';
+          ctx.textAlign = 'center';
+          let ty = by + paddingY + 16;
+          for (const ln of lines) {
+            ctx.fillText(ln, bx + bubbleWidth / 2, ty);
+            ty += lineHeight;
+          }
+          ctx.restore();
+        }
+
+        function roundedRectPath(x, y, w, h, r) {
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.arcTo(x + w, y, x + w, y + h, r);
+          ctx.arcTo(x + w, y + h, x, y + h, r);
+          ctx.arcTo(x, y + h, x, y, r);
+          ctx.arcTo(x, y, x + w, y, r);
+          ctx.closePath();
+        }
+
+        function jump() {
+          // Allow jump only if near ground
+          const h = canvas.height / DPR;
+          const groundY = h - world.groundHeight;
+          const isGrounded = player.y + player.radius >= groundY - 1;
+          if (isGrounded) {
+            const nowMs = performance.now();
+            const boosted = nowMs <= doubleBoostUntilMs;
+            appliedDoubleThisJump = false; // new jump, reset mid-air double usage
+            player.vy = -(boosted ? world.jumpVelocity * Math.SQRT2 : world.jumpVelocity);
+            if (boosted) { doubleBoostUntilMs = 0; appliedDoubleThisJump = true; } // consume boost
+            lastJumpMs = nowMs;
+            SFX.boing();
+          }
+        }
+
+        function circleRectIntersect(cx, cy, cr, rx, ry, rw, rh) {
+          const closestX = Math.max(rx, Math.min(cx, rx + rw));
+          const closestY = Math.max(ry, Math.min(cy, ry + rh));
+          const dx = cx - closestX;
+          const dy = cy - closestY;
+          return (dx * dx + dy * dy) < (cr * cr);
+        }
+
+        // Initialize game
+        resetGame();
+      })();
+    </script>
+  </body>
+</html>
+
+
